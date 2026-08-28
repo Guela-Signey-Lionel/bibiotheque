@@ -99,3 +99,126 @@ Ajouter au projet de gestion de bibliothèque un système de réservation : un a
 - Test unitaire sur RG-03
 - Endpoint listant les réservations expirées
 - Passage automatique en EXPIREE des réservations dont la date est dépassée
+
+
+ÉPREUVE SÉANCE 3 : Vendredi, 28 août 2026
+
+# Rapport — Écran de gestion des réservations (Frontend Angular)
+
+## Objectif
+
+Consommer l'API de réservation (créée en séance 2) depuis le frontend Angular pour fournir un écran unique permettant de lister, créer et annuler des réservations.
+
+## Fichiers créés
+
+| Fichier                                                                 | Rôle                                                                                                                           |
+|-------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------|
+| `_model/reservation.ts`                                                 | Modèle TypeScript correspondant au `ReservationResponseDTO` (reservationId, bookId, bookName, userId, userName, dates, statut) |
+| `_model/reservation-request.ts`                                         | Modèle TypeScript correspondant au `ReservationRequestDTO` (bookId, userId)                                                    |
+| `_service/reservation.service.ts`                                       | Service dédié aux appels API : 5 méthodes pour les 5 endpoints REST (CRUD + annulation)                                        |
+| `reservations/reservations.component.ts/html/css`                       | **Conteneur principal** — orchestre l'état (chargement, données, erreur, liste vide) et les appels API                         |
+| `reservation-list/reservation-list.component.ts/html/css`               | **Composant liste** — tableau avec colonnes, badges colorés par statut, bouton Annuler conditionnel                            |
+| `reservation-create-form/reservation-create-form.component.ts/html/css` | **Composant formulaire** — deux dropdowns (livres/adhérents) alimentés par l'API, validation, gestion des erreurs métier       |
+
+## Fichiers modifiés
+
+| Fichier                 | Modification                                                                                                                  |
+|-------------------------|-------------------------------------------------------------------------------------------------------------------------------|
+| `app-routing.module.ts` | Ajout de la route `/reservations` avec guard `AuthGuard` (rôle `User`)                                                        |
+| `app.module.ts`         | Déclaration des 3 nouveaux composants (`ReservationsComponent`, `ReservationListComponent`, `ReservationCreateFormComponent`) |
+| `header.component.html` | Ajout du lien de navigation "Réservations" dans la navbar (visible pour le rôle `User`)                                       |
+
+## Architecture frontend
+
+L'écran est découpé en 3 composants selon le pattern conteneur/présentation :
+
+```
+reservations/ (conteneur)
+├── reservation-create-form/ (formulaire)
+└── reservation-list/ (liste)
+```
+
+- **Le conteneur** (`ReservationsComponent`) gère tout l'état : chargement, données, erreurs, filtre. Il transmet les données aux enfants via `@Input` et reçoit les événements via `@Output`.
+- **Le service** (`ReservationService`) est le seul à effectuer des appels HTTP. Aucun `HttpClient` n'est utilisé directement dans un composant.
+- **Aucune donnée codée en dur** : livres, adhérents et réservations proviennent entièrement de l'API.
+
+## Les 4 états de l'écran
+
+| État           | Ce que l'utilisateur voit                                                                        |
+|----------------|--------------------------------------------------------------------------------------------------|
+| **Chargement** | Un spinner Bootstrap avec le message "Chargement des réservations en cours..."                   |
+| **Données**    | Le tableau rempli avec les réservations, badges de statut colorés, bouton Annuler par ligne      |
+| **Liste vide** | Un message explicite "Aucune réservation trouvée" (pas un tableau vide sans en-tête)             |
+| **Erreur**     | Un message d'erreur compréhensible (ex: "Le serveur est injoignable") avec un bouton "Réessayer" |
+
+## Liste des réservations
+
+**Colonnes affichées :** titre du livre, nom de l'adhérent, statut (badge coloré), date de réservation, date d'expiration, action.
+
+**Filtre par statut :** un sélecteur avec les options TOUS, EN_ATTENTE, DISPONIBLE, ANNULEE, EXPIREE, HONOREE. Le changement de filtre recharge automatiquement la liste depuis l'API.
+
+**Badges de couleur par statut :**
+- EN_ATTENTE → jaune (warning)
+- DISPONIBLE → vert (success)
+- ANNULEE → gris (secondary)
+- EXPIREE → rouge (danger)
+- HONOREE → bleu (info)
+
+## Formulaire de création
+
+- **Deux champs** : livre et adhérent, présentés en listes déroulantes alimentées par les endpoints existants (`GET /admin/books` et `GET /admin/users`).
+- **Validation avant envoi** : le bouton "Réserver" reste inactif tant que les deux champs ne sont pas renseignés (`[disabled]="!formulaireValide"`).
+- **Après succès** : la liste se rafraîchit automatiquement et la nouvelle réservation apparaît, sans rechargement de la page.
+
+## Traitement des erreurs métier
+
+L'API renvoie des erreurs HTTP significatives, et l'écran les affiche de manière lisible :
+
+| Situation                               | Code reçu   | Affichage côté frontend                                                       |
+|-----------------------------------------|-------------|-------------------------------------------------------------------------------|
+| Livre disponible (RG-01)                | 409         | Le message du serveur s'affiche dans une alerte rouge au-dessus du formulaire |
+| Réservation déjà existante (RG-02)      | 409         | Idem                                                                          |
+| Quota de 3 réservations atteint (RG-03) | 409         | Idem                                                                          |
+| Champ manquant                          | 400         | Le message de validation du serveur s'affiche                                 |
+| Livre ou adhérent inexistant            | 404         | "Livre ou adhérent introuvable"                                               |
+| Serveur injoignable                     | 0           | "Le serveur est injoignable. Vérifiez que le backend est démarré."            |
+
+Aucun `alert()` générique ni échec silencieux n'est utilisé pour les erreurs de création.
+
+## Annulation
+
+- Un bouton "Annuler" par ligne, qui appelle `PATCH /api/reservations/{id}/annuler`.
+- Le bouton n'apparaît **que si le statut est EN_ATTENTE ou DISPONIBLE** (`*ngIf="peutAnnuler(r.statut)"`).
+- Une **confirmation** est demandée via `confirm()` avant d'envoyer l'appel.
+- En cas de succès, la liste est rechargée et le statut se met à jour.
+- En cas d'erreur 409, le message du serveur s'affiche dans un `alert()`.
+
+## Design responsive
+
+L'interface s'adapte aux petits écrans :
+
+- Le formulaire passe en **colonnes empilées** sur mobile (`col-12 col-md-5` / `col-12 col-md-2`).
+- Le tableau est enveloppé dans un conteneur `table-responsive-custom` avec défilement horizontal.
+- Les textes et boutons du tableau sont réduits en taille sur mobile (`font-size: 0.8rem`).
+- Le filtre par statut passe en pleine largeur sur mobile.
+
+## Branche et livrable
+
+- **Branche :** `feature/reservation-ui-prenom-nom`
+
+## Barème
+
+| Élément                                                         | Points   |
+|-----------------------------------------------------------------|----------|
+| Liste fonctionnelle avec colonnes et filtre par statut          | 8        |
+| Les quatre états correctement gérés                             | 6        |
+| Formulaire fonctionnel, listes déroulantes alimentées par l'API | 6        |
+| Affichage lisible des erreurs métier (409, 400, 404)            | 8        |
+| Annulation avec confirmation et mise à jour de la liste         | 5        |
+| Architecture : service isolé, composants découpés               | 5        |
+| **Total**                                                       | **38**   |
+
+## Bonuses optionnels implémentés
+
+- Badge de couleur par statut dans la liste des réservations
+- Design responsive pour les petits écrans
